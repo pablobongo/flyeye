@@ -1,4 +1,4 @@
-// FlyEye — archivio.js (punti 3 e 4: archivio offline delle mappe, tratte)
+// FlyEye — archivio.js (punti 3, 4 e 11: archivio offline di mappe e rilievo, tratte)
 // Contiene: fonti delle immagini, definizione delle zone (tratte e zona di prova),
 // calcolo delle tile, archivio IndexedDB, scaricamento delle tile (a casa, in Wi-Fi).
 'use strict';
@@ -22,9 +22,40 @@ const FONTI = {
       '<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> ' +
       'by <a href="https://eox.at" target="_blank" rel="noopener">EOX IT Services GmbH</a> ' +
       '(Contains modified Copernicus Sentinel data 2025)'
+  },
+  // Quote del terreno (punto 11). Verifica del 26/12/2026: Terrain Tiles di Mapzen, dati aperti
+  // ospitati da AWS Open Data (registry.opendata.aws/terrain-tiles), uso libero con attribuzione.
+  'dem': {
+    nome: 'Terrain Tiles (Mapzen / AWS Open Data)',
+    url: (z, x, y) => 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + z + '/' + x + '/' + y + '.png',
+    zoomMax: 10,       // 113 m per pixel: basta da 11.000 m
+    kbMedi: 60,
+    paralleli: 3,
+    pausaMs: 80,
+    trasforma: (dati) => demSenzaFondali(dati),
+    attribuzione: 'Rilievo: Terrain Tiles (Mapzen/AWS)'
   }
 };
 const FONTE_SAT = 's2-2025';
+const FONTE_DEM = 'dem';
+
+// I dati di quota comprendono i fondali marini: li porta a livello del mare.
+// Formato terrarium: metri = R*256 + G + B/256 - 32768
+async function demPixel(dati) {
+  const img = await createImageBitmap(new Blob([dati]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const c = new OffscreenCanvas(img.width, img.height), ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  return { c, ctx, px: ctx.getImageData(0, 0, img.width, img.height) };
+}
+async function demSalva(o) {
+  o.ctx.putImageData(o.px, 0, 0);
+  return (await o.c.convertToBlob({ type: 'image/png' })).arrayBuffer();
+}
+async function demSenzaFondali(dati) {
+  const o = await demPixel(dati), d = o.px.data;
+  for (let i = 0; i < d.length; i += 4) if (d[i] < 128) { d[i] = 128; d[i + 1] = 0; d[i + 2] = 0; }
+  return demSalva(o);
+}
 
 /* =====================================================================
    FORMA DELLE TRATTE (punto 4)
@@ -60,6 +91,18 @@ function zonaTratta(t, aeroporti) {
       { tipo: 'corridoio', a, b, km: C.fasciaLargaKm, zoomMin: C.zoomMin, zoomMax: C.fasciaZoomMax },
       { tipo: 'cerchio', centro: a, km: C.raggioAeroportoKm, zoomMin: C.zoomAeroporto, zoomMax: C.zoomAeroporto },
       { tipo: 'cerchio', centro: b, km: C.raggioAeroportoKm, zoomMin: C.zoomAeroporto, zoomMax: C.zoomAeroporto }
+    ]
+  };
+}
+
+// Zona del rilievo di una tratta: stessa forma, molto meno dettaglio
+function zonaRilievo(t, aeroporti) {
+  const z = zonaTratta(t, aeroporti), a = z.a, b = z.b;
+  return {
+    id: 'rilievo-' + t.a + '-' + t.b, nome: 'Rilievo 3D ' + z.nome, tratta: z.tratta, fonte: FONTE_DEM, a, b,
+    parti: [
+      { tipo: 'corridoio', a, b, km: 100, zoomMin: 5, zoomMax: 10 },
+      { tipo: 'corridoio', a, b, km: 250, zoomMin: 5, zoomMax: 8 }
     ]
   };
 }
@@ -491,7 +534,7 @@ const Scaricatore = {
 
     // Memorizza la velocità misurata, per le stime successive
     const v = this.velocitaAttuale();
-    if (v && st.scaricate >= 50) {
+    if (v && st.scaricate >= 50 && zona.fonte === FONTE_SAT) {
       try { localStorage.setItem(CHIAVE_VEL_DOWNLOAD, String(v)); } catch (e) { /* ignorato */ }
     }
 
@@ -504,7 +547,8 @@ const Scaricatore = {
     const st = this.st;
     const chiave = chiaveTile(zona.fonte, t.z, t.x, t.y);
     try {
-      const dati = await this.scarica(fonte.url(t.z, t.x, t.y));
+      let dati = await this.scarica(fonte.url(t.z, t.x, t.y));
+      if (fonte.trasforma) dati = await fonte.trasforma(dati);
       await Archivio.salvaTile(chiave, dati, zona.id);
       st.byte += dati.byteLength;
       st.salvate++;

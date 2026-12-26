@@ -410,3 +410,63 @@ h2 { font-size: 18px; margin: 0 0 12px; color: var(--testo-2); }
   .strum.largo { grid-column: span 2; }
   .mappa { height: 75vh; }
 }
+
+/* ---------- Prepara il volo e vista a tutto schermo (punti 5-11) ---------- */
+.griglia-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+.campo { display: block; font-size: 15px; color: var(--testo-2); margin-bottom: 12px; }
+.campo input { display: block; width: 100%; min-height: 56px; margin-top: 6px; padding: 8px 12px; font: inherit; font-size: 20px;
+  color: var(--testo); background: var(--pannello-2); border: 1px solid var(--bordo); border-radius: 12px; }
+.campo input[type=range] { padding: 0; accent-color: var(--accento); }
+.tasto-azione.grande { min-height: 84px; font-size: 24px; }
+.centro { text-align: center; margin: 10px 0 16px; }
+.spazio-basso { margin-bottom: 16px; }
+.scelta.piena { width: 100%; margin-bottom: 16px; }
+
+.a-schermo .barra { display: none; }
+.a-schermo .piede { position: fixed; z-index: 30; top: 120px; left: 0; right: 0; min-height: 0; padding: 0 16px; pointer-events: none; }
+.a-schermo #avviso:not(:empty) { display: inline-block; padding: 10px 16px; font-size: 16px; color: var(--testo); background: var(--pannello); border: 1px solid var(--accento); border-radius: 12px; }
+#vista { position: fixed; inset: 0; z-index: 20; background: var(--sfondo); }
+#v-mappa { position: absolute; inset: 0; touch-action: none; }
+#vista .maplibregl-ctrl-bottom-right { top: 84px; left: 6px; right: auto; bottom: auto; }
+.v-alto { position: absolute; top: env(safe-area-inset-top); left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 10px; pointer-events: none; }
+.v-alto > * { pointer-events: auto; }
+.v-info { flex: 1; min-width: 0; padding: 8px 12px; font-size: 15px; line-height: 1.5; background: rgba(11, 15, 20, 0.82); border-radius: 14px; }
+.v-info > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#v-arrivo { font-weight: 700; }
+.v-stato { padding: 2px 8px; margin-right: 4px; font-size: 13px; font-weight: 800; border: 1.5px solid currentColor; border-radius: 8px; }
+.v-stato.spento { color: var(--testo-2); } .v-stato.attesa { color: var(--attenzione); } .v-stato.reale { color: var(--ok); }
+.v-stato.perso { color: var(--errore); } .v-stato.simulato { color: var(--accento); }
+.v-tasto { display: grid; place-items: center; min-width: 54px; height: 54px; padding: 0; font-size: 24px; font-weight: 700; color: var(--testo);
+  background: rgba(11, 15, 20, 0.82); border: 1px solid var(--bordo); border-radius: 14px; }
+.v-tasto.largo { padding: 0 12px; font-size: 15px; }
+.v-tasto.acceso { color: #04121c; background: var(--accento); }
+.v-lati { position: absolute; top: calc(env(safe-area-inset-top) + 84px); right: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.v-basso { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); background: rgba(11, 15, 20, 0.86); border-top: 1px solid var(--bordo); }
+.v-basso .tasto-azione { margin-bottom: 8px; min-height: 56px; }
+.v-titolo { width: 100%; padding: 2px 4px 4px; font-size: 14px; color: var(--testo-2); text-align: left; background: none; border: 0; }
+.v-lista { max-height: 40vh; overflow-y: auto; }
+.v-lista button { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; width: 100%; min-height: 36px; padding: 4px; color: var(--testo); background: none; border: 0; border-top: 1px solid var(--bordo); }
+.v-lista b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-lista span { flex: none; font-size: 14px; color: var(--testo-2); }
+.v-vuoto { padding: 4px; }
+.v-trapoco { min-height: 24px; padding: 4px; font-size: 15px; font-weight: 600; color: var(--attenzione); }
+.v-strum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 8px; text-align: center; }
+.v-strum small { display: block; font-size: 12px; color: var(--testo-2); }
+.v-strum b { font-size: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.v-basso .segmenti { flex: none; }
+.v-basso .seg { min-height: 52px; }
+.v-scheda { position: absolute; z-index: 2; top: calc(env(safe-area-inset-top) + 84px); left: 10px; right: 128px; padding: 14px; background: var(--pannello); border: 1px solid var(--accento); border-radius: 14px; }
+.v-scheda strong { display: block; padding-right: 44px; font-size: 20px; }
+.v-scheda span { font-size: 15px; color: var(--testo-2); }
+.v-scheda p { margin: 8px 0 0; font-size: 16px; line-height: 1.4; }
+.v-scheda p:empty { display: none; }
+.v-x { position: absolute; top: 4px; right: 4px; width: 48px; height: 48px; font-size: 20px; color: var(--testo-2); background: none; border: 0; }
+.v-foglio { position: absolute; z-index: 5; inset: 0; display: flex; align-items: flex-end; padding: 10px; overflow-y: auto; background: rgba(0, 0, 0, 0.55); }
+.v-foglio .scheda { width: 100%; margin: auto 0 0; }
+.notte .v-basso, .notte .v-info, .notte .v-tasto:not(.acceso) { background: rgba(5, 7, 10, 0.9); }
+.notte .v-info, .notte .v-basso, .notte .v-lati { filter: brightness(0.8); }
+@media (orientation: landscape) {
+  .v-basso { right: auto; width: 340px; top: 84px; bottom: 0; overflow-y: auto; border-radius: 0 14px 0 0; }
+  .v-scheda { left: 350px; }
+  #vista .maplibregl-ctrl-bottom-right { left: 346px; }
+}

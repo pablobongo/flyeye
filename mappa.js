@@ -11,6 +11,18 @@ const PNG_VUOTO = Uint8Array.from(
   (c) => c.charCodeAt(0)
 ).buffer;
 
+// Tile di quota piatta (livello del mare) dove il rilievo non è stato scaricato
+let _demPiatta = null;
+async function demPiatta() {
+  if (!_demPiatta) {
+    const c = new OffscreenCanvas(256, 256), x = c.getContext('2d');
+    x.fillStyle = 'rgb(128,0,0)';
+    x.fillRect(0, 0, 256, 256);
+    _demPiatta = await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer();
+  }
+  return _demPiatta.slice(0);
+}
+
 const MAX_LIVELLI_RISERVA = 6; // fino a quanti zoom più in basso cercare la tile madre
 
 const Mappa = {
@@ -34,6 +46,7 @@ const Mappa = {
         if (dati) return { data: dati };
       } catch (e) { /* archivio non leggibile: tile vuota */ }
       this.tileMancanti++;
+      if (fonte === FONTE_DEM) return { data: await demPiatta() };
       return { data: PNG_VUOTO.slice(0) };
     });
     this.protocolloPronto = true;
@@ -49,6 +62,7 @@ const Mappa = {
       const p = await Archivio.leggiTile(chiave);
       if (p) {
         this.tileRiserva++;
+        if (fonte === FONTE_DEM) return this.ritagliaDem(p.dati, d, x - (px << d), y - (py << d));
         return this.ritaglia(chiave, p.dati, d, x - (px << d), y - (py << d));
       }
     }
@@ -65,6 +79,24 @@ const Mappa = {
     ctx.drawImage(img, ox * lato, oy * lato, lato, lato, 0, 0, 256, 256);
     const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
     return blob.arrayBuffer();
+  },
+
+  // Come ritaglia, ma per le quote: interpola i metri, non i colori
+  async ritagliaDem(dati, d, ox, oy) {
+    const o = await demPixel(dati), s = o.px.data, n = 256, k = 1 << d;
+    const h = (x, y) => { const i = (y * n + x) * 4; return s[i] * 256 + s[i + 1] + s[i + 2] / 256; };
+    const out = new ImageData(n, n);
+    for (let y = 0; y < n; y++) {
+      const fy = Math.max(0, Math.min(n - 1.001, (oy * n + y + 0.5) / k - 0.5)), y0 = Math.floor(fy), v = fy - y0;
+      for (let x = 0; x < n; x++) {
+        const fx = Math.max(0, Math.min(n - 1.001, (ox * n + x + 0.5) / k - 0.5)), x0 = Math.floor(fx), u = fx - x0;
+        const q = (h(x0, y0) * (1 - u) + h(x0 + 1, y0) * u) * (1 - v) + (h(x0, y0 + 1) * (1 - u) + h(x0 + 1, y0 + 1) * u) * v;
+        const i = (y * n + x) * 4, g = Math.floor(q);
+        out.data[i] = g >> 8; out.data[i + 1] = g & 255; out.data[i + 2] = Math.floor((q - g) * 256); out.data[i + 3] = 255;
+      }
+    }
+    o.px = out;
+    return demSalva(o);
   },
 
   async bitmap(chiave, dati) {

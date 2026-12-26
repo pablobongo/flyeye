@@ -1,8 +1,9 @@
-// FlyEye — app.js (punti 2, 3 e 4: GPS, strumenti, simulatore, schermata Scarica tratta)
-// Altri file: archivio.js (dati offline), mappa.js (mappa). Vanno caricati prima di questo.
+// FlyEye — app.js (GPS, strumenti, simulatore, schermata Scarica tratta, navigazione)
+// Altri file, caricati prima: archivio.js (dati offline), mappa.js (mappa), punti.js (luoghi),
+// volo.js (volo in corso, stima, tracce), vista.js (viste a tutto schermo).
 'use strict';
 
-const VERSIONE = '0.4.0'; // deve coincidere con VERSIONE in sw.js
+const VERSIONE = '1.0.0'; // deve coincidere con VERSIONE in sw.js
 
 const $ = (id) => document.getElementById(id);
 
@@ -82,6 +83,8 @@ function direzioniVolo() {
 
 // Zone da scaricare, una per tratta (definite in archivio.js)
 const ZONE_TRATTE = TRATTE.map((t) => zonaTratta(t, AEROPORTI));
+const ZONE_RILIEVO = TRATTE.map((t) => zonaRilievo(t, AEROPORTI));
+const ZONE_SCARICO = TRATTE.flatMap((t, i) => [ZONE_TRATTE[i], ZONE_RILIEVO[i]]);
 
 /* =====================================================================
    MOTORE POSIZIONE
@@ -98,6 +101,7 @@ const Motore = {
   sorgente: null,      // 'gps' | 'sim'
   dato: null,          // ultimo dato ricevuto
   errore: null,        // { tipo, testo }
+  imprecisi: 0,        // posizioni scartate perché troppo imprecise
   inizioAttesa: 0,     // quando è iniziata l'attesa del primo dato GPS
   ascoltatori: [],
 
@@ -105,7 +109,9 @@ const Motore = {
   avvisa() { this.ascoltatori.forEach((fn) => fn(this.dato, this.stato())); },
 
   ricevi(dato) {
+    dato.t = dato.t || dato.ricevuto; // ora del volo (col simulatore è quella simulata)
     this.dato = dato;
+    Volo.ricevi(dato);
     if (this.errore && this.errore.tipo !== 'negato') this.errore = null;
     this.avvisa();
   },
@@ -174,6 +180,12 @@ const GPS = {
     Motore.avvisa();
   },
 
+  riavvia() {
+    navigator.geolocation.clearWatch(this.id);
+    this.id = navigator.geolocation.watchPosition(
+      (p) => this.posizione(p), (e) => this.errore(e), { enableHighAccuracy: true, maximumAge: 0 });
+  },
+
   ferma() {
     if (this.id !== null) navigator.geolocation.clearWatch(this.id);
     this.id = null;
@@ -184,6 +196,8 @@ const GPS = {
     if (Motore.sorgente !== 'gps') return;
     const c = p.coords;
     const ora = Date.now();
+    // Posizioni ricavate da reti o antenne, sbagliate di chilometri: in volo confondono
+    if (c.accuracy > 3000) { Motore.imprecisi++; return; }
     const d = {
       lat: c.latitude,
       lon: c.longitude,
@@ -283,11 +297,21 @@ const Sim = {
   moltiplicatore: 10,
   timer: null,
   st: null,
+  senzaSegnale: false,   // simula la perdita del GPS (punto 7)
+  inizio: 0,             // ora (ms) in cui comincia il volo simulato
+  ultimoTick: 0,
+
+  // Ora simulata: scorre in modo continuo anche tra un dato e l'altro
+  ora() {
+    const extra = this.timer ? Math.min(1500, Date.now() - this.ultimoTick) * this.moltiplicatore : 0;
+    return this.inizio + this.st.tSim * 1000 + extra;
+  },
 
   prepara() {
     const [da, a] = this.direzione.split('-');
     const A = AEROPORTI[da], B = AEROPORTI[a];
     const D = distanza(A, B);
+    this.inizio = Date.now();
     this.st = {
       A, B, D,
       dirFinale: rotta(puntoIntermedio(A, B, 0.999), B),
@@ -312,6 +336,7 @@ const Sim = {
   avvia() {
     if (this.timer) return;
     if (!this.st || this.st.fase === 'arrivato') this.prepara();
+    this.ultimoTick = Date.now();
     this.timer = setInterval(() => this.tick(), 1000);
     Motore.avvisa();
   },
@@ -328,6 +353,7 @@ const Sim = {
   },
 
   tick() {
+    this.ultimoTick = Date.now();
     for (let i = 0; i < this.moltiplicatore; i++) {
       this.passo(1);
       if (this.st.fase === 'arrivato') break;
@@ -406,7 +432,7 @@ const Sim = {
   },
 
   emetti() {
-    if (Motore.sorgente !== 'sim' || !this.st) return;
+    if (Motore.sorgente !== 'sim' || !this.st || (this.senzaSegnale && this.st.tSim > 0)) return;
     const st = this.st;
     const p = this.posizione();
     const dir = (st.D - st.s) > 200 ? rotta(p, st.B) : st.dirFinale;
@@ -419,6 +445,7 @@ const Sim = {
       precisione: 5,
       precisioneQuota: 10,
       ricevuto: Date.now(),
+      t: this.inizio + st.tSim * 1000,
       origine: 'sim',
       velocitaCalcolata: false,
       direzioneCalcolata: false
@@ -468,14 +495,23 @@ const Schermo = {
   }
 };
 
+let nascostaDa = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && Schermo.voluto) Schermo.richiedi();
+  if (document.visibilityState !== 'visible') {
+    nascostaDa = Date.now();
+    Volo.memorizza(true); // l'app potrebbe essere chiusa da Android: salva la traccia
+    return;
+  }
+  if (Schermo.voluto) Schermo.richiedi();
+  // Dopo una pausa Chrome può non riprendere da solo gli aggiornamenti del GPS
+  if (GPS.attivo() && nascostaDa && Date.now() - nascostaDa > 10000) GPS.riavvia();
 });
 
 // Decide se lo schermo deve restare acceso (schermata Volo o download in corso)
 function aggiornaSchermoAcceso() {
   const nome = location.hash.replace('#', '') || 'home';
-  if (nome === 'volo' || Scaricatore.inCorso) Schermo.attiva(); else Schermo.disattiva();
+  const inVolo = Volo.v && Volo.v.stato !== 'atterrato';
+  if (nome === 'volo' || nome === 'vista' || inVolo || Scaricatore.inCorso) Schermo.attiva(); else Schermo.disattiva();
 }
 
 /* =====================================================================
@@ -491,6 +527,7 @@ function leggiImpostazioni() {
 function salvaImpostazioni() {
   try {
     localStorage.setItem(CHIAVE_IMPOSTAZIONI, JSON.stringify({
+      vista: leggiImpostazioni().vista,
       sorgente: Motore.sorgente,
       direzione: Sim.direzione,
       moltiplicatore: Sim.moltiplicatore
@@ -734,7 +771,7 @@ const UIScarica = {
 
   prepara() {
     $('fonte-sat').textContent = FONTI[FONTE_SAT].nome;
-    ZONE_TRATTE.forEach((z) => $('elenco-tratte').appendChild(this.creaScheda(z)));
+    ZONE_SCARICO.forEach((z) => $('elenco-tratte').appendChild(this.creaScheda(z)));
 
     // Tasti per centrare la mappa sulle tratte
     ZONE_TRATTE.forEach((z) => {
@@ -768,7 +805,7 @@ const UIScarica = {
     const km = Math.round(distanza(z.a, z.b) / 1000);
     el.innerHTML =
       '<h2></h2>' +
-      '<p class="nota">' + num(km) + ' km in linea d\'aria · valida nei due sensi</p>' +
+      '<p class="nota">' + num(km) + ' km in linea d\'aria · ' + (z.fonte === FONTE_DEM ? 'per le viste 3D e finestrino' : 'valida nei due sensi') + '</p>' +
       '<dl class="righe">' +
         '<div><dt>Stato</dt><dd data-r="stato">–</dd></div>' +
         '<div><dt>Tile</dt><dd data-r="tile">–</dd></div>' +
@@ -900,8 +937,8 @@ const UIScarica = {
     try { zone = await Archivio.elencoZone(); } catch (e) { /* archivio non leggibile */ }
     const perId = {};
     zone.forEach((z) => { perId[z.id] = z; });
-    ZONE_TRATTE.forEach((z) => this.disegnaZona(z, perId[z.id] || null));
-    this.disegnaAltre(zone.filter((z) => !ZONE_TRATTE.some((t) => t.id === z.id)));
+    ZONE_SCARICO.forEach((z) => this.disegnaZona(z, perId[z.id] || null));
+    this.disegnaAltre(zone.filter((z) => !ZONE_SCARICO.some((t) => t.id === z.id)));
   },
 
   // Stato salvato di una tratta (quando non è lei a scaricare)
@@ -1015,7 +1052,7 @@ const UIScarica = {
 /* =====================================================================
    NAVIGAZIONE TRA SCHERMATE (con tasto Indietro di Android)
    ===================================================================== */
-const SCHERMATE = ['home', 'volo', 'scarica', 'impostazioni'];
+const SCHERMATE = ['home', 'prepara', 'vista', 'voli', 'volo', 'scarica', 'impostazioni'];
 
 function mostraSchermata() {
   const nome = location.hash.replace('#', '') || 'home';
@@ -1023,6 +1060,10 @@ function mostraSchermata() {
   SCHERMATE.forEach((s) => $(s).classList.toggle('attiva', s === scelta));
   if (scelta === 'impostazioni') aggiornaStato();
   if (scelta === 'scarica') UIScarica.mostra();
+  if (scelta === 'prepara') UIVolo.mostra();
+  if (scelta === 'voli') UIVolo.mostraVoli();
+  document.body.classList.toggle('a-schermo', scelta === 'vista');
+  if (scelta === 'vista') Vista.mostra(); else Vista.nascondi();
   aggiornaSchermoAcceso();
   window.scrollTo(0, 0);
 }
@@ -1113,7 +1154,7 @@ if ('serviceWorker' in navigator) {
   // Nuova versione installata: ricarica una volta per usarla (mai durante un download)
   let ricaricata = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!avevaController || ricaricata || Scaricatore.inCorso) return;
+    if (!avevaController || ricaricata || Scaricatore.inCorso || Volo.v) return;
     ricaricata = true;
     location.reload();
   });
@@ -1127,4 +1168,16 @@ if ('serviceWorker' in navigator) {
 aggiornaRete();
 preparaSchermataVolo();
 UIScarica.prepara();
+UIVolo.prepara();
+Vista.prepara();
 mostraSchermata();
+
+// Un volo era in corso quando l'app è stata chiusa: lo riprende da solo
+Volo.riprendi().then((si) => {
+  if (!si) return;
+  Motore.imposta('gps');
+  GPS.avvia();
+  Vista.nuovoVolo();
+  location.hash = '#vista';
+  avviso('Volo ripreso');
+});

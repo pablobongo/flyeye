@@ -27,11 +27,11 @@
     <!-- SCHERMATA INIZIALE -->
     <section id="home" class="schermata attiva">
       <nav class="menu">
-        <a class="tasto" href="#volo">
+        <a class="tasto" href="#prepara">
           <span class="tasto-icona" aria-hidden="true">✈&#xFE0E;</span>
           <span class="tasto-testo">
             <strong>Volo</strong>
-            <small>Vista dall'aereo in tempo reale</small>
+            <small>Prepara il volo e parti</small>
           </span>
         </a>
         <a class="tasto" href="#scarica">
@@ -39,6 +39,20 @@
           <span class="tasto-testo">
             <strong>Scarica tratta</strong>
             <small>Da fare a casa, in Wi-Fi</small>
+          </span>
+        </a>
+        <a class="tasto" href="#voli">
+          <span class="tasto-icona" aria-hidden="true">☰&#xFE0E;</span>
+          <span class="tasto-testo">
+            <strong>Voli fatti</strong>
+            <small>Tracce e riepiloghi</small>
+          </span>
+        </a>
+        <a class="tasto" href="#volo">
+          <span class="tasto-icona" aria-hidden="true">◎&#xFE0E;</span>
+          <span class="tasto-testo">
+            <strong>Strumenti</strong>
+            <small>GPS e simulatore, per le prove</small>
           </span>
         </a>
         <a class="tasto" href="#impostazioni">
@@ -51,7 +65,116 @@
       </nav>
     </section>
 
-    <!-- VOLO -->
+    <!-- PREPARA IL VOLO -->
+    <section id="prepara" class="schermata">
+      <h1>Prepara il volo</h1>
+      <div id="p-in-corso" class="scheda" hidden>
+        <p>C'è un volo in corso.</p>
+        <button type="button" id="btn-torna-volo" class="tasto-azione">Torna al volo</button>
+      </div>
+      <div class="scheda">
+        <h2>Tratta</h2>
+        <div id="p-tratte" class="griglia-2"></div>
+        <h2>Il tuo posto (guardando avanti)</h2>
+        <div id="p-lato" class="griglia-3"></div>
+        <div class="griglia-2 senza-margine">
+          <label class="campo">N. volo (facoltativo)<input id="p-numero" type="text" autocomplete="off" autocapitalize="characters" maxlength="8"></label>
+          <label class="campo">Orario previsto<input id="p-orario" type="time"></label>
+        </div>
+      </div>
+      <div class="scheda">
+        <h2>Controllo pre-volo</h2>
+        <div id="p-esito" class="stato-pos">…</div>
+        <dl id="p-controllo" class="righe"></dl>
+      </div>
+      <button type="button" id="btn-parti" class="tasto-azione grande">Avvia il volo</button>
+      <p class="nota centro">Premilo a bordo, prima del rullaggio. Il decollo viene riconosciuto da solo.</p>
+      <button type="button" id="btn-parti-sim" class="tasto-azione secondario spazio-basso">Prova col simulatore</button>
+      <a class="tasto-indietro" href="#home">← Indietro</a>
+    </section>
+
+    <!-- VOLI FATTI -->
+    <section id="voli" class="schermata">
+      <h1>Voli fatti</h1>
+      <div id="elenco-voli"></div>
+      <a class="tasto-indietro" href="#home">← Indietro</a>
+    </section>
+
+    <!-- VISTA A TUTTO SCHERMO -->
+    <section id="vista" class="schermata">
+      <div id="v-mappa"></div>
+      <div class="v-alto">
+        <a class="v-tasto" href="#home" aria-label="Schermata iniziale">←</a>
+        <div class="v-info">
+          <div><span id="v-stato" class="v-stato spento">…</span> <span id="v-fase"></span></div>
+          <div id="v-arrivo"></div>
+        </div>
+        <button type="button" id="v-menu" class="v-tasto" aria-label="Menu del volo">☰</button>
+      </div>
+      <div class="v-lati">
+        <button type="button" id="v-nord" class="v-tasto largo"></button>
+        <button type="button" id="v-lato" class="v-tasto largo"></button>
+        <button type="button" id="v-piu" class="v-tasto" aria-label="Ingrandisci">+</button>
+        <button type="button" id="v-meno" class="v-tasto" aria-label="Rimpicciolisci">−</button>
+        <button type="button" id="v-centra" class="v-tasto largo acceso">Ricentra</button>
+      </div>
+      <div id="v-scheda" class="v-scheda" hidden>
+        <button type="button" id="v-scheda-chiudi" class="v-x" aria-label="Chiudi">✕</button>
+        <strong id="v-s-nome"></strong>
+        <span id="v-s-dato"></span>
+        <p id="v-s-nota"></p>
+      </div>
+      <div id="v-basso" class="v-basso">
+        <button type="button" id="v-decollato2" class="tasto-azione" hidden>Sono decollato adesso</button>
+        <div class="v-fuori">
+          <button type="button" id="v-lista-titolo" class="v-titolo"></button>
+          <div id="v-lista" class="v-lista"></div>
+          <div id="v-trapoco" class="v-trapoco"></div>
+        </div>
+        <div class="v-strum">
+          <div><small>km/h</small><b id="v-vel">—</b></div>
+          <div><small>quota m</small><b id="v-quota">—</b></div>
+          <div><small>direzione</small><b id="v-dir">—</b></div>
+        </div>
+        <div id="v-tab" class="segmenti" role="group" aria-label="Vista"></div>
+      </div>
+      <div id="v-foglio" class="v-foglio" hidden>
+        <div class="scheda">
+          <h2>Luce</h2>
+          <div id="v-luce" class="griglia-3">
+            <button type="button" class="scelta" data-v="auto">Automatica</button>
+            <button type="button" class="scelta" data-v="giorno">Giorno</button>
+            <button type="button" class="scelta" data-v="notte">Notte</button>
+          </div>
+          <label id="v-esagera-riga" class="campo">Rilievo accentuato: <span id="v-esagera-val"></span>
+            <input id="v-esagera" type="range" min="1" max="3" step="0.5"></label>
+          <div id="v-f-volo">
+            <button type="button" id="v-decollato" class="tasto-azione spazio-basso">Sono decollato adesso</button>
+            <div id="v-sposta-riga">
+              <h2>Decollo alle <span id="v-ora-decollo"></span> — correggi</h2>
+              <div id="v-sposta" class="griglia-4">
+                <button type="button" class="scelta" data-v="-5">−5 min</button>
+                <button type="button" class="scelta" data-v="-1">−1 min</button>
+                <button type="button" class="scelta" data-v="1">+1 min</button>
+                <button type="button" class="scelta" data-v="5">+5 min</button>
+              </div>
+            </div>
+          </div>
+          <div id="v-f-sim">
+            <h2>Simulatore</h2>
+            <div class="griglia-2">
+              <button type="button" id="v-sim-pausa" class="scelta"></button>
+              <button type="button" id="v-sim-vel" class="scelta"></button>
+            </div>
+            <button type="button" id="v-sim-gps" class="scelta piena"></button>
+          </div>
+          <button type="button" id="v-termina" class="tasto-azione secondario spazio-basso">Termina il volo</button>
+          <button type="button" id="v-foglio-chiudi" class="tasto-azione">Chiudi</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STRUMENTI (GPS e simulatore) -->
     <section id="volo" class="schermata">
       <div class="volo-testa">
         <div class="segmenti" role="group" aria-label="Fonte della posizione">
@@ -154,7 +277,7 @@
           <button type="button" id="btn-mappa-segui" class="scelta">Segui l'aereo: no</button>
         </div>
         <p class="nota spazio-su">Linea arancione: rotta. Tratteggio azzurro: bordo del corridoio da 200 km.</p>
-        <p class="nota">Fonte: <span id="fonte-sat"></span>. Uso personale non commerciale.</p>
+        <p class="nota">Fonte: <span id="fonte-sat"></span>. Uso personale non commerciale. Rilievo: Terrain Tiles (Mapzen, AWS Open Data). Città: GeoNames, CC BY 4.0. Coste e fiumi: Natural Earth.</p>
       </div>
 
       <a class="tasto-indietro" href="#home">← Indietro</a>
@@ -185,6 +308,9 @@
   <script src="./lib/maplibre-gl.js"></script>
   <script src="./archivio.js"></script>
   <script src="./mappa.js"></script>
+  <script src="./punti.js"></script>
+  <script src="./volo.js"></script>
+  <script src="./vista.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

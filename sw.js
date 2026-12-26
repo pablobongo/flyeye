@@ -1,9 +1,9 @@
-// FlyEye — service worker (punto 4)
+// FlyEye — service worker
 // A ogni nuova versione dell'app cambiare VERSIONE: è così che il telefono
 // capisce che deve scaricare i file nuovi.
 // Le mappe NON stanno qui: sono in IndexedDB ("flyeye-dati") e non vengono
 // mai toccate dagli aggiornamenti dell'app.
-const VERSIONE = '0.4.0';
+const VERSIONE = '1.0.0';
 const CACHE_APP = 'flyeye-app-' + VERSIONE;
 
 // Tutti i file dell'app. Ogni file nuovo va aggiunto qui.
@@ -14,6 +14,9 @@ const FILE_APP = [
   './app.js',
   './archivio.js',
   './mappa.js',
+  './punti.js',
+  './volo.js',
+  './vista.js',
   './lib/maplibre-gl.js',
   './lib/maplibre-gl.css',
   './manifest.json',
