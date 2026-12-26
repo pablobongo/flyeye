@@ -378,6 +378,27 @@ h2 { font-size: 18px; margin: 0 0 12px; color: var(--testo-2); }
 
 .tasto-azione:disabled { opacity: 0.4; }
 
+/* ---------- Schermata Scarica tratta (punto 4) ---------- */
+
+.spazio-sotto { margin: -8px 0 16px; }
+.tratta h2 { color: var(--testo); font-size: 22px; margin-bottom: 4px; }
+.tratta .barra-avanz { margin-top: 12px; }
+.griglia-2.senza-margine { margin-bottom: 0; margin-top: 8px; }
+#mappa-scelte { margin-bottom: 12px; }
+
+.riga-zona {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+}
+.riga-zona .tasto-azione { width: auto; min-width: 140px; min-height: 56px; font-size: 18px; }
+
+/* Aereo sulla mappa di controllo */
+.aereo-marker { width: 36px; height: 36px; filter: drop-shadow(0 0 3px #000); }
+.aereo-marker svg { display: block; }
+
 /* Orizzontale */
 @media (orientation: landscape) and (min-width: 640px) {
   .menu { grid-template-columns: repeat(3, 1fr); }

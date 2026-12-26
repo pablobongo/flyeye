@@ -120,6 +120,7 @@
     <!-- SCARICA TRATTA -->
     <section id="scarica" class="schermata">
       <h1>Scarica tratta</h1>
+      <p class="nota spazio-sotto">Da fare a casa, in Wi-Fi, con l'app aperta e in primo piano. Ogni tratta vale nei due sensi.</p>
 
       <!-- Archivio sul telefono -->
       <div class="scheda">
@@ -133,41 +134,27 @@
         <button type="button" id="btn-persist" class="tasto-azione secondario spazio-su" hidden>Proteggi i dati dalla pulizia automatica</button>
       </div>
 
-      <!-- Zona di prova -->
-      <div class="scheda">
-        <h2>Zona di prova — Sicilia orientale</h2>
-        <p class="nota">Catania, Etna, Messina. Livelli di zoom 5–13. Le tratte complete arrivano col prossimo aggiornamento.</p>
-        <dl class="righe">
-          <div><dt>Stato</dt><dd id="z-stato">–</dd></div>
-          <div><dt>Tile</dt><dd id="z-tile">–</dd></div>
-          <div><dt>Peso</dt><dd id="z-mb">–</dd></div>
-        </dl>
-        <div class="barra-avanz"><div id="z-barra"></div></div>
-        <p id="z-msg" class="msg-pos"></p>
+      <!-- Tratte (create da app.js) -->
+      <div id="elenco-tratte"></div>
 
-        <div id="z-stima" class="stima" hidden>
-          <p id="z-stima-testo"></p>
-          <div class="griglia-2">
-            <button type="button" id="btn-z-conferma" class="tasto-azione">Conferma</button>
-            <button type="button" id="btn-z-annulla" class="tasto-azione secondario">Annulla</button>
-          </div>
-        </div>
-
-        <div class="griglia-2">
-          <button type="button" id="btn-z-scarica" class="tasto-azione">Scarica</button>
-          <button type="button" id="btn-z-elimina" class="tasto-azione secondario">Elimina</button>
-        </div>
-        <p class="nota">Fonte: <span id="z-fonte"></span>. Uso personale non commerciale.</p>
+      <!-- Altre zone presenti nell'archivio (es. zona di prova del punto 3) -->
+      <div id="altre-zone" class="scheda" hidden>
+        <h2>Altre zone sul telefono</h2>
+        <p class="nota">Non servono più: eliminale dopo aver scaricato le tratte. Le immagini in comune con una tratta restano.</p>
+        <div id="elenco-altre"></div>
       </div>
 
-      <!-- Mappa di prova -->
+      <!-- Mappa di controllo -->
       <div class="scheda">
         <h2>Mappa (solo dati sul telefono)</h2>
+        <div id="mappa-scelte" class="griglia-2"></div>
         <div id="mappa" class="mappa"></div>
         <div class="mappa-piede">
           <span id="mappa-zoom">Zoom –</span>
-          <button type="button" id="btn-mappa-centra" class="scelta">Centra sulla zona</button>
+          <button type="button" id="btn-mappa-segui" class="scelta">Segui l'aereo: no</button>
         </div>
+        <p class="nota spazio-su">Linea arancione: rotta. Tratteggio azzurro: bordo del corridoio da 200 km.</p>
+        <p class="nota">Fonte: <span id="fonte-sat"></span>. Uso personale non commerciale.</p>
       </div>
 
       <a class="tasto-indietro" href="#home">← Indietro</a>

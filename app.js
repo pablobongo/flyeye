@@ -1,8 +1,8 @@
-// FlyEye — app.js (punti 2 e 3: GPS, strumenti, simulatore, schermata Scarica)
+// FlyEye — app.js (punti 2, 3 e 4: GPS, strumenti, simulatore, schermata Scarica tratta)
 // Altri file: archivio.js (dati offline), mappa.js (mappa). Vanno caricati prima di questo.
 'use strict';
 
-const VERSIONE = '0.3.0'; // deve coincidere con VERSIONE in sw.js
+const VERSIONE = '0.4.0'; // deve coincidere con VERSIONE in sw.js
 
 const $ = (id) => document.getElementById(id);
 
@@ -79,6 +79,9 @@ function direzioniVolo() {
     { id: t.b + '-' + t.a, da: t.b, a: t.a }
   ]);
 }
+
+// Zone da scaricare, una per tratta (definite in archivio.js)
+const ZONE_TRATTE = TRATTE.map((t) => zonaTratta(t, AEROPORTI));
 
 /* =====================================================================
    MOTORE POSIZIONE
@@ -507,6 +510,14 @@ function durata(sec) {
   return h > 0 ? h + ':' + due(m) + ':' + due(s) : m + ':' + due(s);
 }
 
+// Durata a parole, arrotondata: "circa 45 min", "circa 1 h 40 min"
+function durataTesto(sec) {
+  const min = Math.max(1, Math.round(sec / 60));
+  if (min < 60) return min + ' min';
+  const h = Math.floor(min / 60), m = min % 60;
+  return h + ' h' + (m ? ' ' + m + ' min' : '');
+}
+
 function coordinate(d) {
   const lat = Math.abs(d.lat).toFixed(5) + '° ' + (d.lat >= 0 ? 'N' : 'S');
   const lon = Math.abs(d.lon).toFixed(5) + '° ' + (d.lon >= 0 ? 'E' : 'O');
@@ -519,6 +530,13 @@ function peso(byte) {
   const mb = byte / 1024 / 1024;
   if (mb >= 1024) return (mb / 1024).toLocaleString('it-IT', { maximumFractionDigits: 1 }) + ' GB';
   return mb.toLocaleString('it-IT', { maximumFractionDigits: 1 }) + ' MB';
+}
+
+function dataOra(ms) {
+  if (!ms) return '–';
+  return new Date(ms).toLocaleString('it-IT', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+  });
 }
 
 /* =====================================================================
@@ -697,6 +715,7 @@ function preparaSchermataVolo() {
   if (MOLTIPLICATORI.includes(imp.moltiplicatore)) Sim.moltiplicatore = imp.moltiplicatore;
 
   Motore.iscriviti(aggiornaStrumenti);
+  Motore.iscriviti((d) => MappaTratte.aggiornaAereo(d));
   Motore.imposta(imp.sorgente === 'sim' ? 'sim' : 'gps');
 
   // Aggiorna ogni secondo l'età del dato e lo stato (REALE → PERSO)
@@ -704,82 +723,161 @@ function preparaSchermataVolo() {
 }
 
 /* =====================================================================
-   SCHERMATA SCARICA TRATTA (punto 3: archivio e zona di prova)
+   SCHERMATA SCARICA TRATTA (punto 4)
+   Una scheda per tratta: stato, tile, peso, data, download con
+   stima e conferma, pausa/ripresa, eliminazione con doppio tocco.
    ===================================================================== */
 const UIScarica = {
-  confermaElimina: 0,     // ora del primo tocco su Elimina (serve il secondo entro 4 s)
+  schede: {},            // id zona → elementi della scheda
+  confermaElimina: { id: null, ora: 0 },
   ultimoDisegno: 0,
 
   prepara() {
-    $('z-fonte').textContent = FONTI[ZONA_PROVA.fonte].nome;
+    $('fonte-sat').textContent = FONTI[FONTE_SAT].nome;
+    ZONE_TRATTE.forEach((z) => $('elenco-tratte').appendChild(this.creaScheda(z)));
 
-    $('btn-z-scarica').addEventListener('click', () => this.premiScarica());
-    $('btn-z-conferma').addEventListener('click', () => {
-      $('z-stima').hidden = true;
-      Scaricatore.avvia(ZONA_PROVA);
+    // Tasti per centrare la mappa sulle tratte
+    ZONE_TRATTE.forEach((z) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'scelta';
+      b.textContent = z.nome;
+      b.addEventListener('click', () => MappaTratte.centra(z));
+      $('mappa-scelte').appendChild(b);
     });
-    $('btn-z-annulla').addEventListener('click', () => { $('z-stima').hidden = true; });
-    $('btn-z-elimina').addEventListener('click', () => this.premiElimina());
+
+    $('btn-mappa-segui').addEventListener('click', () => {
+      const si = !MappaTratte.segui;
+      if (si && !Motore.dato) avviso('Nessuna posizione: avvia il simulatore o il GPS nella schermata Volo');
+      MappaTratte.impostaSegui(si);
+    });
+
     $('btn-persist').addEventListener('click', async () => {
       const ok = await Archivio.chiediPersistenza();
       avviso(ok ? 'Dati protetti dalla pulizia automatica' :
         'Chrome non ha concesso la protezione: installa l\'app dalla schermata Home e riprova');
       this.aggiornaArchivio();
     });
-    $('btn-mappa-centra').addEventListener('click', () => MappaProva.centra());
 
     Scaricatore.iscriviti(() => this.disegnaDownload(false));
   },
 
-  mostra() {
-    this.aggiornaArchivio();
-    this.disegnaZona();
-    // La mappa va creata quando la schermata è visibile (serve la dimensione)
-    requestAnimationFrame(() => MappaProva.mostra());
+  creaScheda(z) {
+    const el = document.createElement('div');
+    el.className = 'scheda tratta';
+    const km = Math.round(distanza(z.a, z.b) / 1000);
+    el.innerHTML =
+      '<h2></h2>' +
+      '<p class="nota">' + num(km) + ' km in linea d\'aria · valida nei due sensi</p>' +
+      '<dl class="righe">' +
+        '<div><dt>Stato</dt><dd data-r="stato">–</dd></div>' +
+        '<div><dt>Tile</dt><dd data-r="tile">–</dd></div>' +
+        '<div><dt>Peso</dt><dd data-r="mb">–</dd></div>' +
+        '<div><dt>Aggiornata</dt><dd data-r="data">–</dd></div>' +
+      '</dl>' +
+      '<div class="barra-avanz"><div data-r="barra"></div></div>' +
+      '<p class="nota" data-r="info"></p>' +
+      '<p class="msg-pos" data-r="msg"></p>' +
+      '<div class="stima" data-r="stima" hidden>' +
+        '<p data-r="stima-testo"></p>' +
+        '<div class="griglia-2">' +
+          '<button type="button" class="tasto-azione" data-r="conferma">Conferma</button>' +
+          '<button type="button" class="tasto-azione secondario" data-r="annulla">Annulla</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="griglia-2 senza-margine">' +
+        '<button type="button" class="tasto-azione" data-r="scarica">Scarica</button>' +
+        '<button type="button" class="tasto-azione secondario" data-r="elimina">Elimina</button>' +
+      '</div>';
+    el.querySelector('h2').textContent = z.nome;
+    const r = {};
+    el.querySelectorAll('[data-r]').forEach((n) => { r[n.dataset.r] = n; });
+    r.el = el;
+    this.schede[z.id] = r;
+
+    r.scarica.addEventListener('click', () => this.premiScarica(z));
+    r.conferma.addEventListener('click', () => { r.stima.hidden = true; Scaricatore.avvia(z); });
+    r.annulla.addEventListener('click', () => { r.stima.hidden = true; });
+    r.elimina.addEventListener('click', () => this.premiElimina(z.id, r.elimina));
+    return el;
   },
 
-  async premiScarica() {
-    if (Scaricatore.inCorso) { Scaricatore.pausa(); return; }
-    if (!navigator.onLine) { avviso('Serve la rete: collegati al Wi-Fi'); return; }
+  mostra() {
+    this.aggiornaArchivio();
+    this.disegnaTutto();
+    // La mappa va creata quando la schermata è visibile (serve la dimensione)
+    requestAnimationFrame(() => {
+      MappaTratte.mostra(ZONE_TRATTE);
+      MappaTratte.aggiornaAereo(Motore.dato);
+    });
+  },
+
+  async premiScarica(z) {
+    if (Scaricatore.inCorso) {
+      if (Scaricatore.zona && Scaricatore.zona.id === z.id) Scaricatore.pausa();
+      else avviso('C\'è già un download in corso: aspetta che finisca o mettilo in pausa');
+      return;
+    }
+    const r = this.schede[z.id];
     try {
-      const s = await Scaricatore.stima(ZONA_PROVA);
+      const s = await Scaricatore.stima(z);
+      const rec = await Archivio.leggiZona(z.id);
+      const completa = rec && rec.stato === 'completa' && rec.totale === s.totale;
       if (s.mancanti === 0) {
-        avviso('Zona già completa: nulla da scaricare');
+        if (completa) { avviso('Tratta già completa: nulla da scaricare'); return; }
+        // Tutte le immagini sono già sul telefono (es. da un'altra tratta): basta assegnarle
+        Scaricatore.avvia(z);
         return;
       }
-      $('z-stima-testo').innerHTML =
+      if (!navigator.onLine) { avviso('Serve la rete: collegati al Wi-Fi'); return; }
+
+      const spazio = await Archivio.spazio();
+      const libero = spazio ? spazio.quota - spazio.usage : null;
+      const mb = s.mbStimati.toLocaleString('it-IT', { maximumFractionDigits: 0 });
+      let testo =
         'Da scaricare: <b>' + num(s.mancanti) + '</b> tile su ' + num(s.totale) +
-        ', circa <b>' + s.mbStimati.toLocaleString('it-IT', { maximumFractionDigits: 0 }) +
-        ' MB</b>. Usa il Wi-Fi. Procedo?';
-      $('z-stima').hidden = false;
+        (s.presenti ? ' (' + num(s.presenti) + ' già sul telefono)' : '') +
+        ', circa <b>' + mb + ' MB</b>, tempo stimato <b>' + durataTesto(s.secondiStimati) + '</b>.<br>' +
+        'Usa il Wi-Fi e tieni l\'app aperta in primo piano. Procedo?';
+      if (libero !== null && libero < s.mbStimati * 1024 * 1024 * 1.5) {
+        testo += '<br><b class="c-err">Attenzione: spazio disponibile ' + peso(libero) + ', potrebbe non bastare.</b>';
+      }
+      r['stima-testo'].innerHTML = testo;
+      r.stima.hidden = false;
     } catch (e) {
       avviso('Errore archivio: ' + e.message, 0);
     }
   },
 
-  async premiElimina() {
+  async premiElimina(id, tasto) {
     if (Scaricatore.inCorso) { avviso('Metti prima in pausa il download'); return; }
     const ora = Date.now();
-    if (ora - this.confermaElimina > 4000) {
-      this.confermaElimina = ora;
-      $('btn-z-elimina').textContent = 'Tocca ancora per eliminare';
+    if (this.confermaElimina.id !== id || ora - this.confermaElimina.ora > 4000) {
+      this.confermaElimina = { id, ora };
+      tasto.textContent = 'Tocca ancora per eliminare';
       setTimeout(() => {
-        if (Date.now() - this.confermaElimina >= 4000) $('btn-z-elimina').textContent = 'Elimina';
+        if (this.confermaElimina.id !== id || Date.now() - this.confermaElimina.ora >= 4000) {
+          tasto.textContent = 'Elimina';
+        }
       }, 4100);
       return;
     }
-    this.confermaElimina = 0;
-    $('btn-z-elimina').textContent = 'Elimina';
+    this.confermaElimina = { id: null, ora: 0 };
+    tasto.textContent = 'Elimino…';
+    tasto.disabled = true;
+    avviso('Elimino… può richiedere un minuto', 0);
     try {
-      await Archivio.eliminaZona(ZONA_PROVA.id);
-      avviso('Zona di prova eliminata');
+      await Archivio.eliminaZona(id);
+      avviso('Eliminata. Le immagini in comune con altre tratte restano.');
     } catch (e) {
       avviso('Errore durante l\'eliminazione: ' + e.message, 0);
     }
-    Scaricatore.st = null;
+    tasto.textContent = 'Elimina';
+    tasto.disabled = false;
+    if (Scaricatore.zona && Scaricatore.zona.id === id) { Scaricatore.st = null; Scaricatore.errore = null; }
     this.aggiornaArchivio();
-    this.disegnaZona();
-    MappaProva.ricarica();
+    this.disegnaTutto();
+    MappaTratte.ricarica();
   },
 
   async aggiornaArchivio() {
@@ -797,22 +895,57 @@ const UIScarica = {
     $('a-libero').textContent = s ? peso(Math.max(0, s.quota - s.usage)) : 'n.d.';
   },
 
-  // Stato salvato della zona (quando non c'è un download in corso)
-  async disegnaZona() {
-    if (Scaricatore.inCorso) { this.disegnaDownload(true); return; }
-    let z = null;
-    try { z = await Archivio.leggiZona(ZONA_PROVA.id); } catch (e) { /* archivio non leggibile */ }
-    const totale = elencoTile(ZONA_PROVA).length;
-    const salvate = z ? z.salvate : 0;
-    $('z-stato').textContent = !z ? 'Assente' : (z.stato === 'completa' ? 'Completa' : 'Parziale');
-    $('z-stato').className = z && z.stato === 'completa' ? 'si' : 'no';
-    $('z-tile').textContent = num(salvate) + ' / ' + num(totale);
-    $('z-mb').textContent = z ? peso(z.byte) : '–';
-    $('z-barra').style.width = (100 * salvate / totale).toFixed(1) + '%';
-    const msg = Scaricatore.errore || '';
-    $('z-msg').textContent = msg;
-    $('btn-z-scarica').textContent = !z ? 'Scarica' : (z.stato === 'completa' ? 'Controlla / completa' : 'Riprendi');
-    $('btn-z-scarica').classList.remove('ferma');
+  async disegnaTutto() {
+    let zone = [];
+    try { zone = await Archivio.elencoZone(); } catch (e) { /* archivio non leggibile */ }
+    const perId = {};
+    zone.forEach((z) => { perId[z.id] = z; });
+    ZONE_TRATTE.forEach((z) => this.disegnaZona(z, perId[z.id] || null));
+    this.disegnaAltre(zone.filter((z) => !ZONE_TRATTE.some((t) => t.id === z.id)));
+  },
+
+  // Stato salvato di una tratta (quando non è lei a scaricare)
+  disegnaZona(z, rec) {
+    const r = this.schede[z.id];
+    if (Scaricatore.inCorso && Scaricatore.zona.id === z.id) { this.disegnaDownload(true); return; }
+    const totale = elencoTile(z).length;
+    const salvate = rec ? Math.min(rec.salvate, totale) : 0;
+    const completa = rec && rec.stato === 'completa' && rec.totale === totale;
+    r.stato.textContent = !rec ? 'Assente' : (completa ? 'Completa' : 'Parziale');
+    r.stato.className = completa ? 'si' : 'no';
+    r.tile.textContent = num(salvate) + ' / ' + num(totale);
+    r.mb.textContent = rec ? peso(rec.byte) : '–';
+    r.data.textContent = rec ? dataOra(rec.aggiornata) : '–';
+    r.barra.style.width = (100 * salvate / totale).toFixed(1) + '%';
+    r.info.textContent = !rec ? 'Peso previsto circa ' +
+      peso(totale * FONTI[z.fonte].kbMedi * 1024) + '.' : '';
+    const mia = Scaricatore.zona && Scaricatore.zona.id === z.id;
+    r.msg.textContent = mia && Scaricatore.errore ? Scaricatore.errore : '';
+    r.scarica.textContent = !rec ? 'Scarica' : (completa ? 'Controlla / completa' : 'Riprendi');
+    r.scarica.classList.remove('ferma');
+    r.scarica.disabled = Scaricatore.inCorso;
+    r.elimina.disabled = Scaricatore.inCorso || !rec;
+  },
+
+  // Zone nell'archivio che non sono tratte (es. zona di prova del punto 3)
+  disegnaAltre(altre) {
+    $('altre-zone').hidden = altre.length === 0;
+    const box = $('elenco-altre');
+    box.innerHTML = '';
+    altre.forEach((z) => {
+      const riga = document.createElement('div');
+      riga.className = 'riga-zona';
+      const testo = document.createElement('span');
+      testo.textContent = (z.id === ZONA_PROVA.id ? ZONA_PROVA.nome : z.nome) + ' · ' + peso(z.byte);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tasto-azione secondario';
+      b.textContent = 'Elimina';
+      b.disabled = Scaricatore.inCorso;
+      b.addEventListener('click', () => this.premiElimina(z.id, b));
+      riga.append(testo, b);
+      box.appendChild(riga);
+    });
   },
 
   // Avanzamento durante il download (ridisegno al massimo 4 volte al secondo)
@@ -822,14 +955,16 @@ const UIScarica = {
       return;
     }
     if (!Scaricatore.inCorso) {
+      // Download finito o in pausa
       aggiornaSchermoAcceso();
       this.aggiornaArchivio();
-      this.disegnaZona();
-      MappaProva.ricarica();
+      this.disegnaTutto();
+      MappaTratte.ricarica();
       if (!Scaricatore.errore && Scaricatore.st) {
         const f = Scaricatore.st.falliti.length;
+        const nome = Scaricatore.zona ? Scaricatore.zona.nome : '';
         avviso(Scaricatore.fermato ? 'Download in pausa' :
-          (f ? 'Download finito con ' + f + ' tile non scaricate: premi Riprendi' : 'Zona di prova completa'));
+          (f ? 'Download finito con ' + f + ' tile non scaricate: premi Riprendi' : nome + ': tratta completa'), 6000);
       }
       return;
     }
@@ -839,16 +974,41 @@ const UIScarica = {
     aggiornaSchermoAcceso();
 
     const st = Scaricatore.st;
-    $('z-stato').textContent = Scaricatore.fermato ? 'Metto in pausa…' :
-      (st.giro > 1 ? 'Ripeto le fallite (' + st.giro + '° giro)…' : 'Scarico…');
-    $('z-stato').className = '';
-    $('z-tile').textContent = num(st.salvate) + ' / ' + num(st.totale) +
+    const r = this.schede[Scaricatore.zona.id];
+    if (!r || !st) return;
+
+    let stato;
+    if (Scaricatore.fermato) stato = 'Metto in pausa…';
+    else if (st.fase === 'controllo') stato = 'Controllo le immagini già presenti…';
+    else if (st.giro > 1) stato = 'Ripeto le fallite (' + st.giro + '° giro)…';
+    else stato = 'Scarico…';
+    r.stato.textContent = stato;
+    r.stato.className = '';
+    r.tile.textContent = num(st.salvate) + ' / ' + num(st.totale) +
       (st.falliti.length ? '  (' + st.falliti.length + ' fallite)' : '');
-    $('z-mb').textContent = peso(st.byte);
-    $('z-barra').style.width = (100 * st.salvate / st.totale).toFixed(1) + '%';
-    $('z-msg').textContent = Scaricatore.errore || '';
-    $('btn-z-scarica').textContent = 'Pausa';
-    $('btn-z-scarica').classList.add('ferma');
+    r.mb.textContent = peso(st.byte);
+    r.barra.style.width = (100 * st.salvate / st.totale).toFixed(1) + '%';
+
+    const v = Scaricatore.velocitaAttuale();
+    if (v && st.fase === 'scarico') {
+      const restanti = Math.max(0, st.totale - st.salvate);
+      r.info.textContent = v.toLocaleString('it-IT', { maximumFractionDigits: 1 }) +
+        ' tile/s · mancano circa ' + durataTesto(restanti / v);
+    } else {
+      r.info.textContent = '';
+    }
+    r.msg.textContent = Scaricatore.errore || '';
+    r.scarica.textContent = 'Pausa';
+    r.scarica.classList.add('ferma');
+    r.scarica.disabled = false;
+    r.elimina.disabled = true;
+
+    // Le altre tratte non possono partire nel frattempo
+    Object.keys(this.schede).forEach((id) => {
+      if (id === Scaricatore.zona.id) return;
+      this.schede[id].scarica.disabled = true;
+      this.schede[id].elimina.disabled = true;
+    });
   }
 };
 

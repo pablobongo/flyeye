@@ -1,6 +1,8 @@
-// FlyEye — mappa.js (punto 3: mappa MapLibre che legge solo dal telefono)
+// FlyEye — mappa.js (punti 3 e 4: mappa MapLibre che legge solo dal telefono)
 // La mappa chiede le tile con indirizzi "flyeye://fonte/z/x/y": il protocollo
 // personalizzato le legge dall'archivio IndexedDB, mai dalla rete.
+// Se una tile manca, usa la tile "madre" di uno zoom più basso, ingrandita:
+// così non compaiono buchi neri dove il dettaglio alto non è stato scaricato.
 'use strict';
 
 // Tile trasparente 1×1 per le zone non scaricate (si vede lo sfondo scuro)
@@ -9,10 +11,14 @@ const PNG_VUOTO = Uint8Array.from(
   (c) => c.charCodeAt(0)
 ).buffer;
 
+const MAX_LIVELLI_RISERVA = 6; // fino a quanti zoom più in basso cercare la tile madre
+
 const Mappa = {
   protocolloPronto: false,
-  tileServite: 0,     // tile lette dall'archivio (per le prove)
-  tileMancanti: 0,    // tile chieste ma non presenti
+  tileServite: 0,     // tile lette dall'archivio
+  tileRiserva: 0,     // tile ricavate ingrandendo una tile madre
+  tileMancanti: 0,    // tile non disponibili nemmeno come riserva
+  _bitmap: new Map(), // ultime tile madri decodificate (per non decodificarle ogni volta)
 
   disponibile() {
     return typeof maplibregl !== 'undefined';
@@ -22,15 +28,56 @@ const Mappa = {
     if (this.protocolloPronto || !this.disponibile()) return;
     maplibregl.addProtocol('flyeye', async (params) => {
       // params.url = "flyeye://s2-2025/13/4400/3150"
-      const chiave = params.url.slice('flyeye://'.length);
+      const [fonte, z, x, y] = params.url.slice('flyeye://'.length).split('/');
       try {
-        const v = await Archivio.leggiTile(chiave);
-        if (v) { this.tileServite++; return { data: v.dati }; }
+        const dati = await this.tileConRiserva(fonte, Number(z), Number(x), Number(y));
+        if (dati) return { data: dati };
       } catch (e) { /* archivio non leggibile: tile vuota */ }
       this.tileMancanti++;
       return { data: PNG_VUOTO.slice(0) };
     });
     this.protocolloPronto = true;
+  },
+
+  async tileConRiserva(fonte, z, x, y) {
+    const v = await Archivio.leggiTile(chiaveTile(fonte, z, x, y));
+    if (v) { this.tileServite++; return v.dati; }
+    if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return null;
+    for (let d = 1; d <= MAX_LIVELLI_RISERVA && z - d >= 0; d++) {
+      const pz = z - d, px = x >> d, py = y >> d;
+      const chiave = chiaveTile(fonte, pz, px, py);
+      const p = await Archivio.leggiTile(chiave);
+      if (p) {
+        this.tileRiserva++;
+        return this.ritaglia(chiave, p.dati, d, x - (px << d), y - (py << d));
+      }
+    }
+    return null;
+  },
+
+  // Ritaglia dalla tile madre la parte corrispondente e la ingrandisce a 256×256
+  async ritaglia(chiave, dati, d, ox, oy) {
+    const img = await this.bitmap(chiave, dati);
+    const lato = img.width / (1 << d);
+    const c = new OffscreenCanvas(256, 256);
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, ox * lato, oy * lato, lato, lato, 0, 0, 256, 256);
+    const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
+    return blob.arrayBuffer();
+  },
+
+  async bitmap(chiave, dati) {
+    if (this._bitmap.has(chiave)) {
+      const b = this._bitmap.get(chiave);
+      this._bitmap.delete(chiave);
+      this._bitmap.set(chiave, b);
+      return b;
+    }
+    const b = await createImageBitmap(new Blob([dati], { type: 'image/jpeg' }));
+    this._bitmap.set(chiave, b);
+    if (this._bitmap.size > 16) this._bitmap.delete(this._bitmap.keys().next().value);
+    return b;
   },
 
   stile(fonteId) {
@@ -82,47 +129,141 @@ const Mappa = {
 };
 
 /* =====================================================================
-   MAPPA DI PROVA nella schermata "Scarica tratta"
+   MAPPA DI CONTROLLO nella schermata "Scarica tratta"
+   Mostra le tratte (rotta e bordo del corridoio) e, se richiesto,
+   segue l'aereo (simulatore o GPS) per controllare che non ci siano buchi.
+   Usa rotta(), puntoIntermedio(), puntoDa() di app.js (caricato dopo,
+   ma queste funzioni vengono chiamate solo quando l'app è già partita).
    ===================================================================== */
-const MappaProva = {
-  mappa: null,
+const SVG_AEREO =
+  '<svg viewBox="0 0 24 24" width="36" height="36" aria-hidden="true">' +
+  '<path d="M12 1.5c.8 0 1.4.7 1.4 1.6V9l7.8 4.7v2.1l-7.8-2.4v5l2.3 1.8v1.6L12 20.9l-3.7.9v-1.6l2.3-1.8v-5' +
+  'l-7.8 2.4v-2.1L10.6 9V3.1c0-.9.6-1.6 1.4-1.6z" fill="#ffb84d" stroke="#0b0f14" stroke-width="1"/></svg>';
 
-  limiti(z) {
-    return [[z.ovest, z.sud], [z.est, z.nord]];
+const MappaTratte = {
+  mappa: null,
+  zone: [],
+  marker: null,
+  markerSullaMappa: false,
+  segui: false,
+
+  // Riquadro che contiene il corridoio della tratta
+  limiti(zona) {
+    const r = geoRiquadro([zona.a, zona.b], CORRIDOIO.mezzaLarghezzaKm);
+    return [[r.ovest, r.sud], [r.est, r.nord]];
   },
 
-  mostra() {
+  mostra(zone) {
+    this.zone = zone;
     const box = document.getElementById('mappa');
-    if (!this.mappa) {
-      if (!Mappa.disponibile()) {
-        box.textContent = 'Libreria mappa non caricata.';
-        return;
-      }
-      try {
-        this.mappa = Mappa.crea(box, {
-          bounds: this.limiti(ZONA_PROVA),
-          fitBoundsOptions: { padding: 20 }
-        });
-      } catch (e) {
-        box.textContent = 'Impossibile creare la mappa (WebGL non disponibile?): ' + e.message;
-        return;
-      }
-      const z = document.getElementById('mappa-zoom');
-      const scrivi = () => { z.textContent = 'Zoom ' + this.mappa.getZoom().toFixed(1); };
-      this.mappa.on('zoom', scrivi);
-      this.mappa.on('load', scrivi);
-    } else {
-      this.mappa.resize();
+    if (this.mappa) { this.mappa.resize(); return; }
+    if (!Mappa.disponibile()) { box.textContent = 'Libreria mappa non caricata.'; return; }
+    try {
+      this.mappa = Mappa.crea(box, {
+        bounds: this.limiti(zone[0]),
+        fitBoundsOptions: { padding: 20 }
+      });
+    } catch (e) {
+      box.textContent = 'Impossibile creare la mappa (WebGL non disponibile?): ' + e.message;
+      return;
+    }
+    const m = this.mappa;
+    const zEl = document.getElementById('mappa-zoom');
+    const scrivi = () => { zEl.textContent = 'Zoom ' + m.getZoom().toFixed(1); };
+    m.on('zoom', scrivi);
+    m.on('load', () => {
+      scrivi();
+      m.addSource('rotte', { type: 'geojson', data: this.disegno() });
+      m.addLayer({
+        id: 'corridoi', type: 'line', source: 'rotte',
+        filter: ['==', ['get', 'tipo'], 'corridoio'],
+        paint: { 'line-color': '#4cc2ff', 'line-width': 1.5, 'line-opacity': 0.8, 'line-dasharray': [3, 2] }
+      });
+      m.addLayer({
+        id: 'rotte', type: 'line', source: 'rotte',
+        filter: ['==', ['get', 'tipo'], 'rotta'],
+        paint: { 'line-color': '#ffb84d', 'line-width': 2.5, 'line-opacity': 0.9 }
+      });
+    });
+    // Se l'utente trascina la mappa, smette di seguire l'aereo
+    m.on('dragstart', () => { if (this.segui) this.impostaSegui(false); });
+  },
+
+  // GeoJSON con rotta e bordo del corridoio di ogni tratta
+  disegno() {
+    const features = [];
+    const lonLat = (p) => [p.lon, p.lat];
+    this.zone.forEach((z) => {
+      const linea = [];
+      for (let i = 0; i <= 40; i++) linea.push(lonLat(puntoIntermedio(z.a, z.b, i / 40)));
+      features.push({ type: 'Feature', properties: { tipo: 'rotta' }, geometry: { type: 'LineString', coordinates: linea } });
+      features.push({ type: 'Feature', properties: { tipo: 'corridoio' },
+        geometry: { type: 'LineString', coordinates: this.contorno(z.a, z.b, CORRIDOIO.mezzaLarghezzaKm).map(lonLat) } });
+    });
+    return { type: 'FeatureCollection', features };
+  },
+
+  // Contorno del corridoio: lato sinistro, curva attorno all'arrivo, lato destro, curva attorno alla partenza
+  contorno(a, b, km) {
+    const m = km * 1000, n = 40, sx = [], dx = [];
+    for (let i = 0; i <= n; i++) {
+      const p = puntoIntermedio(a, b, i / n);
+      const dir = i < n ? rotta(p, b) : rotta(puntoIntermedio(a, b, 0.999), b);
+      sx.push(puntoDa(p, dir - 90, m));
+      dx.push(puntoDa(p, dir + 90, m));
+    }
+    const dirB = rotta(puntoIntermedio(a, b, 0.999), b);
+    const dirA = rotta(a, b);
+    const anello = sx.slice();
+    for (let g = -80; g <= 80; g += 10) anello.push(puntoDa(b, dirB + g, m));
+    anello.push(...dx.reverse());
+    for (let g = 100; g <= 260; g += 10) anello.push(puntoDa(a, dirA + g, m));
+    anello.push(sx[0]);
+    return anello;
+  },
+
+  centra(zona) {
+    if (!this.mappa) return;
+    this.impostaSegui(false);
+    this.mappa.fitBounds(this.limiti(zona), { padding: 20 });
+  },
+
+  impostaSegui(si) {
+    this.segui = si;
+    const b = document.getElementById('btn-mappa-segui');
+    if (b) {
+      b.textContent = si ? 'Segui l\'aereo: sì' : 'Segui l\'aereo: no';
+      b.classList.toggle('attivo', si);
+    }
+    if (si && this.mappa) {
+      if (this.mappa.getZoom() < 9) this.mappa.setZoom(11);
+      this.aggiornaAereo(Motore.dato);
     }
   },
 
-  centra() {
-    if (this.mappa) this.mappa.fitBounds(this.limiti(ZONA_PROVA), { padding: 20 });
+  // Chiamata a ogni nuovo dato del motore posizione
+  aggiornaAereo(d) {
+    if (!this.mappa) return;
+    if (!d) {
+      if (this.marker && this.markerSullaMappa) { this.marker.remove(); this.markerSullaMappa = false; }
+      return;
+    }
+    if (!this.marker) {
+      const el = document.createElement('div');
+      el.className = 'aereo-marker';
+      el.innerHTML = SVG_AEREO;
+      this.marker = new maplibregl.Marker({ element: el, rotationAlignment: 'map' });
+    }
+    this.marker.setLngLat([d.lon, d.lat]).setRotation(d.direzione || 0);
+    if (!this.markerSullaMappa) { this.marker.addTo(this.mappa); this.markerSullaMappa = true; }
+    const visibile = this.mappa.getContainer().offsetParent !== null;
+    if (this.segui && visibile) this.mappa.jumpTo({ center: [d.lon, d.lat] });
   },
 
   // Dopo un download o una cancellazione: ridisegna le tile leggendo di nuovo l'archivio
   ricarica() {
     if (!this.mappa) return;
+    Mappa._bitmap.clear();
     const src = this.mappa.getSource('sat');
     if (src && src.setTiles) src.setTiles(['flyeye://' + FONTE_SAT + '/{z}/{x}/{y}']);
   }
